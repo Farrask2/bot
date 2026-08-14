@@ -165,7 +165,136 @@ async def catat_pengeluaran(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"Tercatat: {format_rupiah(amount)} — {desc}"
     )
+def get_sheet():
+    """Ambil worksheet Google Sheets."""
+    global _worksheet_cache
 
+    if _worksheet_cache is not None:
+        return _worksheet_cache
+
+    logger.info("Memulai koneksi ke Google Sheets...")
+
+    # Cek environment variable
+    creds_json = os.environ.get("GOOGLE_CREDENTIALS_JSON")
+    sheet_id = os.environ.get("GOOGLE_SHEET_ID")
+
+    if not creds_json:
+        raise RuntimeError("GOOGLE_CREDENTIALS_JSON tidak ditemukan di Railway Variables")
+
+    if not sheet_id:
+        raise RuntimeError("GOOGLE_SHEET_ID tidak ditemukan di Railway Variables")
+
+    logger.info("GOOGLE_CREDENTIALS_JSON ditemukan")
+    logger.info("GOOGLE_SHEET_ID ditemukan: %s", sheet_id)
+
+    # Parse JSON credentials
+    try:
+        creds_dict = json.loads(creds_json)
+    except json.JSONDecodeError as e:
+        raise RuntimeError(
+            f"GOOGLE_CREDENTIALS_JSON bukan JSON yang valid: {e}"
+        )
+
+    # Cek field penting
+    required_fields = [
+        "type",
+        "project_id",
+        "private_key",
+        "client_email",
+    ]
+
+    missing = [field for field in required_fields if field not in creds_dict]
+
+    if missing:
+        raise RuntimeError(
+            f"Field credential yang hilang: {', '.join(missing)}"
+        )
+
+    logger.info(
+        "Service Account: %s",
+        creds_dict["client_email"]
+    )
+
+    # Buat credential
+    try:
+        creds = Credentials.from_service_account_info(
+            creds_dict,
+            scopes=SCOPES
+        )
+    except Exception as e:
+        raise RuntimeError(
+            f"Gagal membuat Google credentials: {e}"
+        )
+
+    # Connect gspread
+    try:
+        client = gspread.authorize(creds)
+    except Exception as e:
+        raise RuntimeError(
+            f"Gagal authorize Google Sheets: {e}"
+        )
+
+    # Buka spreadsheet
+    try:
+        sh = client.open_by_key(sheet_id)
+    except Exception as e:
+        raise RuntimeError(
+            f"Gagal membuka Google Sheet dengan ID '{sheet_id}': {e}"
+        )
+
+    logger.info("Google Sheet berhasil dibuka")
+
+    # Ambil / buat worksheet
+    try:
+        worksheet = sh.worksheet(SHEET_NAME)
+
+        logger.info(
+            "Worksheet '%s' ditemukan",
+            SHEET_NAME
+        )
+
+    except gspread.WorksheetNotFound:
+
+        logger.info(
+            "Worksheet '%s' belum ada. Membuat worksheet baru...",
+            SHEET_NAME
+        )
+
+        worksheet = sh.add_worksheet(
+            title=SHEET_NAME,
+            rows=2000,
+            cols=len(HEADER)
+        )
+
+        worksheet.append_row(HEADER)
+
+        logger.info(
+            "Worksheet '%s' berhasil dibuat",
+            SHEET_NAME
+        )
+
+    # Pastikan header
+    try:
+        first_row = worksheet.row_values(1)
+
+        if first_row != HEADER:
+            worksheet.update(
+                "A1",
+                [HEADER]
+            )
+
+            logger.info("Header berhasil diperbarui")
+
+    except Exception as e:
+        raise RuntimeError(
+            f"Gagal mengecek/memperbarui header: {e}"
+        )
+
+    _worksheet_cache = worksheet
+
+    logger.info("Koneksi Google Sheets siap")
+
+    return worksheet
 
 async def laporan(update: Update, context: ContextTypes.DEFAULT_TYPE):
     period = (context.args[0].lower() if context.args else "hari").strip()
