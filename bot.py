@@ -165,7 +165,75 @@ async def catat_pengeluaran(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         f"Tercatat: {format_rupiah(amount)} — {desc}"
     )
-    
+
+
+async def laporan(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    period = (context.args[0].lower() if context.args else "hari").strip()
+    now = datetime.now()
+
+    if period in ("minggu", "week"):
+        start_date = now - timedelta(days=now.weekday())
+        label = "minggu ini"
+    elif period in ("bulan", "month"):
+        start_date = now.replace(day=1)
+        label = "bulan ini"
+    else:
+        start_date = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        label = "hari ini"
+
+    start_date = start_date.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    try:
+        sheet = get_sheet()
+        records = sheet.get_all_records()
+    except Exception:
+        logger.exception("Gagal membaca dari Google Sheets")
+        await update.message.reply_text("Gagal mengambil data dari Google Sheets.")
+        return
+
+    chat_id = str(update.effective_chat.id)
+    total = 0.0
+    count = 0
+    for row in records:
+        if str(row.get("ChatID")) != chat_id:
+            continue
+        try:
+            tgl = datetime.strptime(row["Tanggal"], "%Y-%m-%d")
+        except (KeyError, ValueError):
+            continue
+        if tgl >= start_date:
+            total += float(row.get("Nominal") or 0)
+            count += 1
+
+    await update.message.reply_text(
+        f"Laporan {label}:\n"
+        f"Jumlah transaksi: {count}\n"
+        f"Total pengeluaran: {format_rupiah(total)}"
+    )
+
+
+async def hapus(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = str(update.effective_chat.id)
+    try:
+        sheet = get_sheet()
+        records = sheet.get_all_records()
+    except Exception:
+        logger.exception("Gagal membaca dari Google Sheets")
+        await update.message.reply_text("Gagal mengakses Google Sheets.")
+        return
+
+    last_row_index = None
+    for i, row in enumerate(records, start=2):  # baris 1 = header
+        if str(row.get("ChatID")) == chat_id:
+            last_row_index = i
+
+    if last_row_index is None:
+        await update.message.reply_text("Belum ada catatan kamu yang bisa dihapus.")
+        return
+
+    sheet.delete_rows(last_row_index)
+    await update.message.reply_text("Catatan terakhir kamu sudah dihapus.")
+
 
 def main():
     app = Application.builder().token(BOT_TOKEN).build()
